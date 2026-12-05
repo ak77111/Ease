@@ -201,40 +201,62 @@ def click_watch_ad_go_now(page, ad_num):
     )
 
 
-def wait_and_click_ad_close(page, ad_num, max_wait=75):
-    """Main page aur sabhi iframes me orange bar khatam hone ke baad aane wale 'Close' button ka wait karke click karta hai."""
-    print(f"[{EMAIL}] Ad {ad_num}: Waiting for orange bar to finish & 'Close' button to appear (up to {max_wait}s)...", flush=True)
-    # Shuru ke 20 sec sirf ad chalne do (tab tak sirf Skip Reward aata hai)
-    time.sleep(20)
+def find_and_click_in_frames(page, text_value, desc, exact=True):
+    for frame in page.frames:
+        try:
+            loc = frame.get_by_text(text_value, exact=exact)
+            count = loc.count()
+            for i in range(count):
+                el = loc.nth(i)
+                if el.is_visible(timeout=250):
+                    box = el.bounding_box()
+                    if box and box["width"] > 0 and box["height"] > 0:
+                        cx = box["x"] + box["width"] / 2
+                        cy = box["y"] + box["height"] / 2
+                        show_click_marker(page, cx, cy, desc)
+                        try:
+                            el.click(timeout=2500, force=True)
+                        except Exception:
+                            page.mouse.click(cx, cy)
+                        print(f"[{EMAIL}] Clicked '{text_value}' ({desc})", flush=True)
+                        return True
+        except Exception:
+            pass
+    return False
 
-    deadline = time.time() + (max_wait - 20)
-    while time.time() < deadline:
-        for frame in page.frames:
-            try:
-                # Exact 'Close' text dhoondho (Skip Reward ko ignore karega)
-                close_loc = frame.get_by_text("Close", exact=True)
-                count = close_loc.count()
-                for i in range(count):
-                    el = close_loc.nth(i)
-                    if el.is_visible(timeout=200):
-                        box = el.bounding_box()
-                        if box and box["width"] > 0 and box["height"] > 0:
-                            print(f"[{EMAIL}] Ad {ad_num}: Found 'Close' in frame ({frame.url[:40]}) at ({box['x']:.0f}, {box['y']:.0f})", flush=True)
-                            time.sleep(1.2)  # Reward register hone ke liye 1 sec buffer
-                            cx = box["x"] + box["width"] / 2
-                            cy = box["y"] + box["height"] / 2
-                            show_click_marker(page, cx, cy, f"Ad {ad_num} Close")
-                            try:
-                                el.click(timeout=3000, force=True)
-                            except Exception:
-                                page.mouse.click(cx, cy)
-                            print(f"[{EMAIL}] Ad {ad_num}: Clicked 'Close' button!", flush=True)
-                            return True
-            except Exception:
-                pass
+
+def wait_and_click_ad_close(page, ad_num, min_initial_wait=40, resume_wait=15, max_total_wait=120):
+    """
+    Kam se kam 40s ad chalne deta hai, Close dabata hai.
+    Agar 'Resume' aaye toh Resume dabakar 15s wait karta hai aur dobara Close dabata hai.
+    """
+    print(f"[{EMAIL}] Ad {ad_num}: Waiting at least {min_initial_wait}s before trying Close...", flush=True)
+    time.sleep(min_initial_wait)
+
+    start_time = time.time()
+    while (time.time() - start_time) < max_total_wait:
+        # Pehle check karo kya 'Resume' popup khula hua hai
+        if find_and_click_in_frames(page, "Resume", f"Ad {ad_num} Resume", exact=False):
+            print(f"[{EMAIL}] Ad {ad_num}: Clicked Resume, waiting {resume_wait}s without touching anything...", flush=True)
+            time.sleep(resume_wait)
+            continue
+
+        # Ab 'Close' dhoondh kar click karo
+        if find_and_click_in_frames(page, "Close", f"Ad {ad_num} Close", exact=True):
+            time.sleep(1.5)
+            # Agar Close dabane ke turant baad 'Resume' aa gaya (matlab reward abhi grant nahi hua),
+            # toh Resume dabao aur 15s ruk kar dobara try karo
+            if find_and_click_in_frames(page, "Resume", f"Ad {ad_num} Resume After Close", exact=False):
+                print(f"[{EMAIL}] Ad {ad_num}: Reward not ready yet, resumed & waiting {resume_wait}s...", flush=True)
+                time.sleep(resume_wait)
+                continue
+
+            print(f"[{EMAIL}] Ad {ad_num}: Ad closed cleanly!", flush=True)
+            return True
+
         time.sleep(2)
 
-    raise RuntimeError(f"Ad {ad_num}: {max_wait}s wait karne ke baad bhi 'Close' button nahi mila.")
+    raise RuntimeError(f"Ad {ad_num}: Ad close nahi ho paya ({max_total_wait}s timeout).")
 
 
 def run():
@@ -398,8 +420,8 @@ def run():
                 print(f"[{EMAIL}] --- Starting Ad {ad_num}/{MAX_ADS} ---", flush=True)
                 click_watch_ad_go_now(page, ad_num)
 
-                # Orange bar khatam hone aur 'Close' aane ka wait karke click karo
-                wait_and_click_ad_close(page, ad_num, max_wait=75)
+                # Kam se kam 40s wait, Close click, aur Resume/15s logic
+                wait_and_click_ad_close(page, ad_num, min_initial_wait=40, resume_wait=15, max_total_wait=120)
                 time.sleep(2)
 
                 # '+2 credits' reward popup par 'OK' click karo
@@ -417,8 +439,15 @@ def run():
                 )
                 print(f"[{EMAIL}] Ad {ad_num} reward collected (+2 credits)!", flush=True)
 
-                # 3 minute (180s) ka cooldown timer wait karo
+                # OK ke baad ek baar upar scroll karo aur 3 minute wait karo
                 if ad_num < MAX_ADS:
+                    time.sleep(1.5)
+                    try:
+                        page.evaluate("window.scrollTo({ top: 0, behavior: 'smooth' })")
+                        print(f"[{EMAIL}] Scrolled up after OK.", flush=True)
+                    except Exception:
+                        pass
+
                     print(f"[{EMAIL}] Waiting 3 minutes 5 seconds for cooldown timer...", flush=True)
                     for sec in range(0, 185, 30):
                         time.sleep(30)
@@ -447,4 +476,4 @@ def run():
 
 if __name__ == "__main__":
     run()
-                    
+        

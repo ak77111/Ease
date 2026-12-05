@@ -156,7 +156,6 @@ def click_watch_ad_go_now(page, ad_num):
     """'Watch ad to earn credits' text ke bilkul saamne (same Y-line par) wala 'Go Now' button click karta hai."""
     dismiss_popups(page)
 
-    # 1. Exact 'Watch ad to earn credits' text dhoondh kar screen ke center me lao
     watch_text = page.get_by_text("Watch ad to earn credits", exact=False).first
     watch_text.wait_for(state="visible", timeout=15000)
     watch_text.scroll_into_view_if_needed()
@@ -170,7 +169,6 @@ def click_watch_ad_go_now(page, ad_num):
     target_y = text_box["y"] + text_box["height"] / 2
     print(f"[{EMAIL}] 'Watch ad to earn credits' found at y={target_y:.1f}", flush=True)
 
-    # 2. Sabhi 'Go Now' buttons check karo aur jo same horizontal line (±70px) par ho, use click karo
     go_now_loc = page.get_by_text("Go Now", exact=False)
     count = go_now_loc.count()
     best_btn = None
@@ -201,6 +199,42 @@ def click_watch_ad_go_now(page, ad_num):
     raise RuntimeError(
         f"Ad {ad_num}: 'Watch ad to earn credits' ke saamne wala 'Go Now' button nahi mila (min diff={best_diff:.1f}px)."
     )
+
+
+def wait_and_click_ad_close(page, ad_num, max_wait=75):
+    """Main page aur sabhi iframes me orange bar khatam hone ke baad aane wale 'Close' button ka wait karke click karta hai."""
+    print(f"[{EMAIL}] Ad {ad_num}: Waiting for orange bar to finish & 'Close' button to appear (up to {max_wait}s)...", flush=True)
+    # Shuru ke 20 sec sirf ad chalne do (tab tak sirf Skip Reward aata hai)
+    time.sleep(20)
+
+    deadline = time.time() + (max_wait - 20)
+    while time.time() < deadline:
+        for frame in page.frames:
+            try:
+                # Exact 'Close' text dhoondho (Skip Reward ko ignore karega)
+                close_loc = frame.get_by_text("Close", exact=True)
+                count = close_loc.count()
+                for i in range(count):
+                    el = close_loc.nth(i)
+                    if el.is_visible(timeout=200):
+                        box = el.bounding_box()
+                        if box and box["width"] > 0 and box["height"] > 0:
+                            print(f"[{EMAIL}] Ad {ad_num}: Found 'Close' in frame ({frame.url[:40]}) at ({box['x']:.0f}, {box['y']:.0f})", flush=True)
+                            time.sleep(1.2)  # Reward register hone ke liye 1 sec buffer
+                            cx = box["x"] + box["width"] / 2
+                            cy = box["y"] + box["height"] / 2
+                            show_click_marker(page, cx, cy, f"Ad {ad_num} Close")
+                            try:
+                                el.click(timeout=3000, force=True)
+                            except Exception:
+                                page.mouse.click(cx, cy)
+                            print(f"[{EMAIL}] Ad {ad_num}: Clicked 'Close' button!", flush=True)
+                            return True
+            except Exception:
+                pass
+        time.sleep(2)
+
+    raise RuntimeError(f"Ad {ad_num}: {max_wait}s wait karne ke baad bhi 'Close' button nahi mila.")
 
 
 def run():
@@ -364,23 +398,8 @@ def run():
                 print(f"[{EMAIL}] --- Starting Ad {ad_num}/{MAX_ADS} ---", flush=True)
                 click_watch_ad_go_now(page, ad_num)
 
-                # Ad 35-45 seconds tak chalega
-                print(f"[{EMAIL}] Watching ad for 46 seconds...", flush=True)
-                time.sleep(46)
-
-                # Ad popup ke right side wala 'Close' button click karo
-                click_first_visible(
-                    page,
-                    [
-                        "button:has-text('Close')",
-                        "span:has-text('Close')",
-                        "div:has-text('Close')",
-                        "button[aria-label='Close']",
-                        "text=Close",
-                    ],
-                    f"Ad {ad_num} Close Button",
-                    timeout=15000,
-                )
+                # Orange bar khatam hone aur 'Close' aane ka wait karke click karo
+                wait_and_click_ad_close(page, ad_num, max_wait=75)
                 time.sleep(2)
 
                 # '+2 credits' reward popup par 'OK' click karo
@@ -390,6 +409,7 @@ def run():
                         "button:has-text('OK')",
                         "button:has-text('Ok')",
                         "button:has-text('Confirm')",
+                        "button:has-text('Got it')",
                         "text=OK",
                     ],
                     f"Ad {ad_num} Reward OK Button",
@@ -427,4 +447,4 @@ def run():
 
 if __name__ == "__main__":
     run()
-            
+                    

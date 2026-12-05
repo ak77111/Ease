@@ -58,6 +58,51 @@ def visual_click(page, locator, desc=""):
         locator.click(timeout=3000, force=True)
 
 
+def close_extra_tabs(context, main_page):
+    """Agar kisi ad ya click se extra tab khul jaaye toh band karke main tab par wapas aata hai."""
+    try:
+        for p in list(context.pages):
+            if p != main_page:
+                p.close()
+        main_page.bring_to_front()
+    except Exception:
+        pass
+
+
+def handle_daily_checkin(page):
+    """Login ke baad agar Daily Rewards Check-in popup aaye toh 'Check in' click karta hai."""
+    checkin_selectors = [
+        "button:has-text('Check in')",
+        "button:has-text('Check-in')",
+        "button:has-text('Check In')",
+        "div:text-is('Check in')",
+        "div:text-is('Check-in')",
+        "span:text-is('Check in')",
+        "span:text-is('Check-in')",
+    ]
+    for sel in checkin_selectors:
+        try:
+            btn = page.locator(sel).first
+            if btn.is_visible(timeout=800):
+                visual_click(page, btn, "Daily Check-in")
+                print(f"[{EMAIL}] Clicked Daily Rewards Check-in ({sel})", flush=True)
+                time.sleep(2)
+                # Agar check-in ke baad koi OK/Got it popup aaye toh usko bhi handle karo
+                for ok_sel in ["button:has-text('OK')", "button:has-text('Got it')", "button:has-text('Confirm')"]:
+                    try:
+                        ok_btn = page.locator(ok_sel).first
+                        if ok_btn.is_visible(timeout=500):
+                            visual_click(page, ok_btn, "Check-in OK")
+                            time.sleep(1)
+                            break
+                    except Exception:
+                        pass
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def dismiss_popups(page):
     """Google consent, random popup ads, aur side wale floating promo cards hatata hai."""
     consent_selectors = [
@@ -98,6 +143,9 @@ def dismiss_popups(page):
             for i in range(min(count, 3)):
                 el = loc.nth(i)
                 if el.is_visible(timeout=300):
+                    # Login modal open ho toh usko galti se close mat karo
+                    if page.locator("input[type='password']").first.is_visible(timeout=100):
+                        continue
                     box = el.bounding_box()
                     if box and box["width"] <= 60 and box["height"] <= 60:
                         visual_click(page, el, "close-popup")
@@ -152,6 +200,90 @@ def click_first_visible(page, selectors, desc, timeout=8000):
     raise RuntimeError(f"Could not find/click: {desc}")
 
 
+def click_profile_top_right(page, timeout=15000):
+    """Sirf top-right header wala user profile icon click karta hai (page ke beech ke random avatars nahi)."""
+    selectors = [
+        "header img[alt*='avatar' i]",
+        "header img[alt*='profile' i]",
+        "header [class*='avatar']",
+        "header [class*='profile']",
+        "img[alt*='avatar' i]",
+        "img[alt*='profile' i]",
+        "[class*='avatar']",
+        "[class*='profile']",
+        "button:has-text('Profile')",
+    ]
+    end_time = time.time() + (timeout / 1000)
+    while time.time() < end_time:
+        for sel in selectors:
+            try:
+                loc = page.locator(sel)
+                count = loc.count()
+                for i in range(count):
+                    el = loc.nth(i)
+                    if not el.is_visible(timeout=200):
+                        continue
+                    box = el.bounding_box()
+                    # Top-right header area (y < 120 aur x > 750)
+                    if box and box["y"] < 120 and box["x"] > 750 and box["width"] <= 120:
+                        visual_click(page, el, "Profile Icon (Top-Right)")
+                        print(f"[{EMAIL}] Clicked Top-Right Profile Icon ({sel}) at ({box['x']:.0f}, {box['y']:.0f})", flush=True)
+                        return True
+            except Exception:
+                pass
+        time.sleep(0.5)
+    raise RuntimeError("Top-right Profile Icon nahi mila.")
+
+
+def navigate_to_earn_credits(page, context):
+    """Profile -> Earn Credit par jata hai aur verify karta hai ki 'Watch ad to earn credits' sahi page khula hai."""
+    for attempt in range(1, 3):
+        print(f"[{EMAIL}] Navigating to Earn Credits (Attempt {attempt}/2)...", flush=True)
+        close_extra_tabs(context, page)
+        handle_daily_checkin(page)
+        dismiss_popups(page)
+
+        # Agar pehle se sahi page par hain toh seedha return
+        if page.get_by_text("Watch ad to earn credits", exact=False).first.is_visible(timeout=1500):
+            print(f"[{EMAIL}] Already on Earn Credits page!", flush=True)
+            return True
+
+        click_profile_top_right(page, timeout=15000)
+        time.sleep(2)
+
+        click_first_visible(
+            page,
+            [
+                "text=Earn Credits",
+                "text=Earn Credit",
+                "a:has-text('Earn Credit')",
+                "button:has-text('Earn Credit')",
+                "div:text-is('Earn Credits')",
+                "div:text-is('Earn Credit')",
+                "a:has-text('Earn')",
+                "button:has-text('Earn')",
+            ],
+            "Earn Credit",
+            timeout=12000,
+        )
+        time.sleep(4)
+        close_extra_tabs(context, page)
+        handle_daily_checkin(page)
+        dismiss_popups(page)
+
+        # Verify karo ki sahi Earn Credits page khula hai
+        try:
+            page.get_by_text("Watch ad to earn credits", exact=False).first.wait_for(state="visible", timeout=10000)
+            print(f"[{EMAIL}] Verified: On correct Earn Credits page!", flush=True)
+            return True
+        except Exception:
+            print(f"[{EMAIL}] Wrong page open hua ({page.url}), homepage par wapas ja kar retry kar rahe hain...", flush=True)
+            page.goto("https://www.easemate.ai/", wait_until="domcontentloaded", timeout=60000)
+            time.sleep(4)
+
+    raise RuntimeError("2 attempts ke baad bhi 'Watch ad to earn credits' wala sahi page nahi khula.")
+
+
 def click_watch_ad_go_now(page, ad_num):
     """'Watch ad to earn credits' text ke bilkul saamne (same Y-line par) wala 'Go Now' button click karta hai."""
     dismiss_popups(page)
@@ -201,21 +333,40 @@ def click_watch_ad_go_now(page, ad_num):
     )
 
 
+def is_reward_ok_visible(page):
+    """Fast check: kya '+2 credits' reward wala OK popup screen par aa chuka hai?"""
+    ok_selectors = [
+        "button:has-text('OK')",
+        "button:has-text('Ok')",
+        "button:has-text('Confirm')",
+        "div:text-is('OK')",
+    ]
+    for sel in ok_selectors:
+        try:
+            if page.locator(sel).first.is_visible(timeout=150):
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def find_and_click_in_frames(page, text_value, desc, exact=True):
     for frame in page.frames:
         try:
+            if frame.is_detached():
+                continue
             loc = frame.get_by_text(text_value, exact=exact)
             count = loc.count()
             for i in range(count):
                 el = loc.nth(i)
-                if el.is_visible(timeout=250):
+                if el.is_visible(timeout=150):
                     box = el.bounding_box()
                     if box and box["width"] > 0 and box["height"] > 0:
                         cx = box["x"] + box["width"] / 2
                         cy = box["y"] + box["height"] / 2
                         show_click_marker(page, cx, cy, desc)
                         try:
-                            el.click(timeout=2500, force=True)
+                            el.click(timeout=2000, force=True)
                         except Exception:
                             page.mouse.click(cx, cy)
                         print(f"[{EMAIL}] Clicked '{text_value}' ({desc})", flush=True)
@@ -225,35 +376,51 @@ def find_and_click_in_frames(page, text_value, desc, exact=True):
     return False
 
 
-def wait_and_click_ad_close(page, ad_num, min_initial_wait=40, resume_wait=15, max_total_wait=120):
+def wait_and_click_ad_close(page, ad_num, min_initial_wait=40, resume_wait=12, max_total_wait=120):
     """
-    Kam se kam 40s ad chalne deta hai, Close dabata hai.
-    Agar 'Resume' aaye toh Resume dabakar 15s wait karta hai aur dobara Close dabata hai.
+    Ad shuru hone ke 40s baad har 2s me 'Close' try karta hai.
+    Close dabate hi pehle 'OK' reward popup check karta hai (agar aa gaya toh turant exit).
+    Agar OK nahi aaya aur 'Resume' dikha toh Resume dabakar 12s rukta hai aur phir Close try karta hai.
     """
-    print(f"[{EMAIL}] Ad {ad_num}: Waiting at least {min_initial_wait}s before trying Close...", flush=True)
+    print(f"[{EMAIL}] Ad {ad_num}: Waiting {min_initial_wait}s before trying Close...", flush=True)
     time.sleep(min_initial_wait)
 
     start_time = time.time()
     while (time.time() - start_time) < max_total_wait:
-        # Pehle check karo kya 'Resume' popup khula hua hai
-        if find_and_click_in_frames(page, "Resume", f"Ad {ad_num} Resume", exact=False):
-            print(f"[{EMAIL}] Ad {ad_num}: Clicked Resume, waiting {resume_wait}s without touching anything...", flush=True)
-            time.sleep(resume_wait)
-            continue
+        # 1. Agar reward OK popup pehle hi aa gaya hai toh turant bahar niklo
+        if is_reward_ok_visible(page):
+            print(f"[{EMAIL}] Ad {ad_num}: Reward OK popup detected!", flush=True)
+            return True
 
-        # Ab 'Close' dhoondh kar click karo
-        if find_and_click_in_frames(page, "Close", f"Ad {ad_num} Close", exact=True):
-            time.sleep(1.5)
-            # Agar Close dabane ke turant baad 'Resume' aa gaya (matlab reward abhi grant nahi hua),
-            # toh Resume dabao aur 15s ruk kar dobara try karo
-            if find_and_click_in_frames(page, "Resume", f"Ad {ad_num} Resume After Close", exact=False):
-                print(f"[{EMAIL}] Ad {ad_num}: Reward not ready yet, resumed & waiting {resume_wait}s...", flush=True)
+        # 2. Har 2 second me 'Close' dhoondh kar dabao
+        clicked_close = find_and_click_in_frames(page, "Close", f"Ad {ad_num} Close", exact=True)
+        if clicked_close:
+            time.sleep(1.2)
+
+            # Sabse pehle check karo: kya OK popup aa gaya? Agar haan, toh Resume mat dhoondho!
+            if is_reward_ok_visible(page):
+                print(f"[{EMAIL}] Ad {ad_num}: Ad closed & Reward OK popup appeared!", flush=True)
+                return True
+
+            # Agar OK nahi aaya toh check karo kahin Cancel/Resume popup toh nahi aaya
+            if find_and_click_in_frames(page, "Resume", f"Ad {ad_num} Resume", exact=False):
+                print(f"[{EMAIL}] Ad {ad_num}: Early close detected -> Clicked Resume, waiting {resume_wait}s...", flush=True)
                 time.sleep(resume_wait)
                 continue
 
-            print(f"[{EMAIL}] Ad {ad_num}: Ad closed cleanly!", flush=True)
-            return True
+            # Na OK aaya na Resume -> 2s wait karke dubara check/Close try karo
+            time.sleep(2)
+            if is_reward_ok_visible(page):
+                return True
+            continue
 
+        # Agar Close abhi nahi dikha, par kahin Resume open reh gaya ho toh Resume dabao
+        if find_and_click_in_frames(page, "Resume", f"Ad {ad_num} Resume", exact=False):
+            print(f"[{EMAIL}] Ad {ad_num}: Clicked Resume, waiting {resume_wait}s...", flush=True)
+            time.sleep(resume_wait)
+            continue
+
+        # Har 2 second me retry
         time.sleep(2)
 
     raise RuntimeError(f"Ad {ad_num}: Ad close nahi ho paya ({max_total_wait}s timeout).")
@@ -308,7 +475,6 @@ def run():
                 timeout=15000,
             )
             time.sleep(2)
-            dismiss_popups(page)
 
             # Step 2: 'Continue with email' option choose karo
             click_first_visible(
@@ -324,7 +490,6 @@ def run():
                 timeout=15000,
             )
             time.sleep(2)
-            dismiss_popups(page)
 
             # Step 3: Email & Password fill karo
             email_input = page.locator("input[type='email'], input[name='email'], input[placeholder*='email' i]").first
@@ -340,7 +505,6 @@ def run():
                     timeout=8000,
                 )
                 time.sleep(2)
-                dismiss_popups(page)
 
             pass_input = page.locator("input[type='password']").first
             pass_input.wait_for(state="visible", timeout=15000)
@@ -356,124 +520,4 @@ def run():
                     "div[role='dialog'] button[type='submit']",
                     "div[role='dialog'] button:has-text('Log in')",
                     "div[role='dialog'] button:has-text('Sign in')",
-                    "div[role='dialog'] button:has-text('Login')",
-                    "div[role='dialog'] button:has-text('Continue')",
-                    "button:has-text('Log in')",
-                    "button:has-text('Sign in')",
-                    "button:has-text('Login')",
-                    "div:text-is('Log in')",
-                    "div:text-is('Sign in')",
-                    "div:text-is('Login')",
-                ]
-                clicked = False
-                for sel in submit_selectors:
-                    try:
-                        btn = page.locator(sel).last
-                        if btn.is_visible(timeout=500):
-                            visual_click(page, btn, "Submit Login")
-                            print(f"[{EMAIL}] Clicked Submit Login ({sel})", flush=True)
-                            clicked = True
-                            break
-                    except Exception:
-                        pass
-
-                if not clicked:
-                    raise RuntimeError("Login submit button click nahi ho paya.")
-
-            print(f"[{EMAIL}] Login submitted, waiting for dashboard...", flush=True)
-            time.sleep(6)
-            dismiss_popups(page)
-
-            # Step 4: Profile par click karo
-            click_first_visible(
-                page,
-                [
-                    "img[alt*='avatar' i]",
-                    "img[alt*='profile' i]",
-                    "[class*='avatar']",
-                    "[class*='profile']",
-                    "button:has-text('Profile')",
-                ],
-                "Profile Icon",
-                timeout=15000,
-            )
-            time.sleep(2)
-            dismiss_popups(page)
-
-            # Step 5: Earn Credit par click karo
-            click_first_visible(
-                page,
-                [
-                    "text=Earn Credit",
-                    "text=Earn Credits",
-                    "a:has-text('Earn')",
-                    "button:has-text('Earn')",
-                ],
-                "Earn Credit",
-                timeout=15000,
-            )
-            time.sleep(4)
-            dismiss_popups(page)
-
-            # Step 6: 10 Ads dekhne ka loop
-            for ad_num in range(1, MAX_ADS + 1):
-                print(f"[{EMAIL}] --- Starting Ad {ad_num}/{MAX_ADS} ---", flush=True)
-                click_watch_ad_go_now(page, ad_num)
-
-                # Kam se kam 40s wait, Close click, aur Resume/15s logic
-                wait_and_click_ad_close(page, ad_num, min_initial_wait=40, resume_wait=15, max_total_wait=120)
-                time.sleep(2)
-
-                # '+2 credits' reward popup par 'OK' click karo
-                click_first_visible(
-                    page,
-                    [
-                        "button:has-text('OK')",
-                        "button:has-text('Ok')",
-                        "button:has-text('Confirm')",
-                        "button:has-text('Got it')",
-                        "text=OK",
-                    ],
-                    f"Ad {ad_num} Reward OK Button",
-                    timeout=12000,
-                )
-                print(f"[{EMAIL}] Ad {ad_num} reward collected (+2 credits)!", flush=True)
-
-                # OK ke baad ek baar upar scroll karo aur 3 minute wait karo
-                if ad_num < MAX_ADS:
-                    time.sleep(1.5)
-                    try:
-                        page.evaluate("window.scrollTo({ top: 0, behavior: 'smooth' })")
-                        print(f"[{EMAIL}] Scrolled up after OK.", flush=True)
-                    except Exception:
-                        pass
-
-                    print(f"[{EMAIL}] Waiting 3 minutes 5 seconds for cooldown timer...", flush=True)
-                    for sec in range(0, 185, 30):
-                        time.sleep(30)
-                        dismiss_popups(page)
-
-            print(f"[{EMAIL}] All {MAX_ADS} ads completed successfully!", flush=True)
-
-        except Exception as e:
-            print(f"[{EMAIL}] ERROR: {e}", flush=True)
-            try:
-                page.screenshot(path=os.path.join(VIDEO_DIR, f"{safe_name(EMAIL)}_error.png"))
-            except Exception:
-                pass
-            time.sleep(3)
-            raise
-        finally:
-            context.close()
-            browser.close()
-
-            webm_files = glob.glob(os.path.join(temp_video_dir, "*.webm"))
-            if webm_files:
-                final_path = os.path.join(VIDEO_DIR, f"{safe_name(EMAIL)}.webm")
-                shutil.move(webm_files[0], final_path)
-                print(f"[{EMAIL}] Saved recording: {final_path}", flush=True)
-
-
-if __name__ == "__main__":
-    run()
-        
+                    "div[role='dia

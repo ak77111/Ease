@@ -532,4 +532,91 @@ def run():
                     "button:has-text('Sign in')",
                     "button:has-text('Login')",
                     "div:text-is('Log in')",
+                    "div:text-is('Sign in')",
+                    "div:text-is('Login')",
+                ]
+                clicked = False
+                for sel in submit_selectors:
+                    try:
+                        btn = page.locator(sel).last
+                        if btn.is_visible(timeout=500):
+                            visual_click(page, btn)
+                            print(f"[{EMAIL}] Clicked Submit Login ({sel})", flush=True)
+                            clicked = True
+                            break
+                    except Exception:
+                        pass
+                if not clicked:
+                    raise RuntimeError("Login submit button click nahi ho paya.")
+
+            print(f"[{EMAIL}] Login submitted, waiting for dashboard...", flush=True)
+            time.sleep(6)
+
+            # Step 4: Daily Check-in + Popups
+            claim_daily_checkin(page)
+            dismiss_popups(page)
+
+            # Step 5: Profile -> Earn Credit
+            navigate_to_earn_credits(page, context)
+
+            # Step 6: Ads loop
+            for ad_num in range(1, MAX_ADS + 1):
+                print(f"[{EMAIL}] --- Starting Ad {ad_num}/{MAX_ADS} ---", flush=True)
+                click_watch_ad_go_now(page, context, ad_num)
+
+                wait_and_click_ad_close(page, context, ad_num, min_initial_wait=40, resume_wait=15, max_total_wait=120)
+                time.sleep(1.5)
+
+                click_first_visible(
+                    page,
+                    [
+                        "button:text-is('OK')",
+                        "button:text-is('Ok')",
+                        "button:text-is('Confirm')",
+                        "button:has-text('OK')",
+                        "text=OK",
+                    ],
+                    f"Ad {ad_num} Reward OK Button",
+                    timeout=12000,
+                )
+                print(f"[{EMAIL}] Ad {ad_num} reward collected (+2 credits)!", flush=True)
+
+                if ad_num < MAX_ADS:
+                    time.sleep(1.5)
+                    try:
+                        page.evaluate("window.scrollTo({ top: 0, behavior: 'smooth' })")
+                        print(f"[{EMAIL}] Scrolled up after OK.", flush=True)
+                    except Exception:
+                        pass
+
+                    print(f"[{EMAIL}] Waiting 3 minutes 5 seconds for cooldown timer...", flush=True)
+                    for sec in range(0, 185, 30):
+                        time.sleep(30)
+                        ensure_main_page(context, page)
+                        dismiss_popups(page)
+
+            print(f"[{EMAIL}] All {MAX_ADS} ads completed successfully!", flush=True)
+
+        except Exception as e:
+            print(f"[{EMAIL}] ERROR: {e}", flush=True)
+            try:
+                page.screenshot(path=os.path.join(VIDEO_DIR, f"{safe_name(EMAIL)}_error.png"))
+            except Exception:
+                pass
+            time.sleep(3)
+            raise
+        finally:
+            context.close()
+            browser.close()
+
+            webm_files = glob.glob(os.path.join(temp_video_dir, "*.webm"))
+            if webm_files:
+                final_path = os.path.join(VIDEO_DIR, f"{safe_name(EMAIL)}.webm")
+                shutil.move(webm_files[0], final_path)
+                print(f"[{EMAIL}] Saved recording: {final_path}", flush=True)
+
+
+if __name__ == "__main__":
+    run()
+    
                   

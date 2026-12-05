@@ -5,8 +5,9 @@ import subprocess
 
 INPUT_DIR = "all_videos"
 OUTPUT_FILE = "combined_grid_recording.mp4"
-TILE_W = 640
-TILE_H = 360
+TILE_W = 480
+TILE_H = 270
+SPEED = 3  # 3x fast
 
 
 def main():
@@ -16,20 +17,21 @@ def main():
         return
 
     n = len(videos)
-    print(f"Total {n} videos mile. Grid bana rahe hain...", flush=True)
+    print(f"Total {n} videos mile. {SPEED}x fast low-quality grid bana rahe hain...", flush=True)
 
-    # Agar sirf 1 video hai toh direct MP4 me convert karke label laga do
+    # Agar sirf 1 video hai toh direct 3x fast + low quality MP4 bana do
     if n == 1:
-        label = os.path.basename(videos[0]).replace(".webm", "").replace(":", "-")
+        label = os.path.basename(videos[0]).replace(".webm", "").replace("'", "").replace(":", "-")
         cmd = [
             "ffmpeg", "-y", "-i", videos[0],
             "-vf", (
+                f"setpts=PTS/{SPEED},fps=10,"
                 f"scale={TILE_W}:{TILE_H}:force_original_aspect_ratio=decrease,"
                 f"pad={TILE_W}:{TILE_H}:(ow-iw)/2:(oh-ih)/2,"
-                f"drawtext=text='{label}':x=10:y=10:fontsize=20:fontcolor=yellow:box=1:boxcolor=black@0.7"
+                f"drawtext=text='{label}':x=8:y=8:fontsize=16:fontcolor=yellow:box=1:boxcolor=black@0.7"
             ),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-            "-r", "15", "-an", OUTPUT_FILE
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "35",
+            "-pix_fmt", "yuv420p", "-an", OUTPUT_FILE
         ]
         subprocess.run(cmd, check=True)
         print(f"Created {OUTPUT_FILE}")
@@ -50,9 +52,10 @@ def main():
     for idx, v in enumerate(videos):
         label = os.path.basename(v).replace(".webm", "").replace("'", "").replace(":", "-")
         filter_parts.append(
-            f"[{idx}:v]fps=15,scale={TILE_W}:{TILE_H}:force_original_aspect_ratio=decrease,"
+            f"[{idx}:v]setpts=PTS/{SPEED},fps=10,"
+            f"scale={TILE_W}:{TILE_H}:force_original_aspect_ratio=decrease,"
             f"pad={TILE_W}:{TILE_H}:(ow-iw)/2:(oh-ih)/2,"
-            f"drawtext=text='{label}':x=10:y=10:fontsize=18:fontcolor=yellow:box=1:boxcolor=black@0.7[v{idx}]"
+            f"drawtext=text='{label}':x=8:y=8:fontsize=16:fontcolor=yellow:box=1:boxcolor=black@0.7[v{idx}]"
         )
         stack_inputs.append(f"[v{idx}]")
 
@@ -62,8 +65,6 @@ def main():
         y = row * TILE_H
         layout_parts.append(f"{x}_{y}")
 
-    # shortest=0 matlab agar koi ek account jaldi fail ho jaaye toh uska last frame freeze rahega
-    # aur baaki sab accounts ki recording puri dikhegi
     xstack_filter = (
         f"{''.join(stack_inputs)}xstack=inputs={n}:layout={'|'.join(layout_parts)}:fill=black:shortest=0[outv]"
     )
@@ -72,15 +73,15 @@ def main():
     cmd.extend([
         "-filter_complex", ";".join(filter_parts),
         "-map", "[outv]",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "35",
         "-pix_fmt", "yuv420p", "-an", OUTPUT_FILE
     ])
 
     print("Running FFmpeg merge...", flush=True)
     subprocess.run(cmd, check=True)
-    print(f"Successfully created {OUTPUT_FILE} ({cols}x{rows} grid)", flush=True)
+    print(f"Successfully created {OUTPUT_FILE} ({cols}x{rows} grid, {SPEED}x fast)", flush=True)
 
 
 if __name__ == "__main__":
     main()
-  
+    

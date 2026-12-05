@@ -1,0 +1,116 @@
+name: EaseMate Parallel Ad Earner
+
+on:
+  workflow_dispatch:
+    inputs:
+      password:
+        description: "Sabhi accounts ka common password"
+        required: true
+        type: string
+      max_ads:
+        description: "Har account me kitne ads dekhne hain (test ke liye 1 daalo, full ke liye 10)"
+        required: false
+        default: "10"
+        type: string
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      emails: ${{ steps.read_emails.outputs.emails }}
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Read emails.txt
+        id: read_emails
+        run: |
+          python3 - << 'EOF'
+          import json, os
+          with open("emails.txt", "r", encoding="utf-8") as f:
+              emails = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
+          if not emails:
+              raise SystemExit("emails.txt khali hai!")
+          print(f"Found {len(emails)} emails")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"emails={json.dumps(emails)}\n")
+          EOF
+
+  run_accounts:
+    needs: setup
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 15
+      matrix:
+        email: ${{ fromJson(needs.setup.outputs.emails) }}
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Playwright, Chromium & Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          pip install playwright
+          playwright install chromium
+          playwright install-deps chromium
+
+      - name: Run EaseMate Bot
+        env:
+          ACCOUNT_EMAIL: ${{ matrix.email }}
+          ACCOUNT_PASSWORD: ${{ inputs.password }}
+          MAX_ADS: ${{ inputs.max_ads }}
+        run: |
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x720x24" python scripts/easemate_bot.py
+
+      - name: Upload Individual Recording & Error Screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recording-${{ strategy.job-index }}
+          path: |
+            videos/*.webm
+            videos/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+
+  merge_recordings:
+    needs: run_accounts
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Download all recordings
+        uses: actions/download-artifact@v4
+        with:
+          pattern: recording-*
+          path: all_videos
+          merge-multiple: true
+
+      - name: Install FFmpeg & Fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Merge into Multi-Window Grid Video
+        run: |
+          python3 scripts/merge_videos.py
+
+      - name: Upload Combined Grid Video
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: combined-all-accounts-grid-video
+          path: combined_grid_recording.mp4
+          if-no-files-found: ignore
+          retention-days: 7
+          

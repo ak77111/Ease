@@ -17,7 +17,8 @@ def safe_name(email: str) -> str:
 
 
 def dismiss_popups(page):
-    """Google cookie consent aur random popup ads ke close/cross buttons hatata hai."""
+    """Google consent, random popup ads, aur side wale floating promo cards hatata hai."""
+    # 1. Cookie / Google consent popups
     consent_selectors = [
         "button:has-text('Accept all')",
         "button:has-text('Accept All')",
@@ -30,13 +31,14 @@ def dismiss_popups(page):
     for sel in consent_selectors:
         try:
             btn = page.locator(sel).first
-            if btn.is_visible(timeout=500):
+            if btn.is_visible(timeout=400):
                 btn.click(timeout=1500)
                 print(f"[{EMAIL}] Dismissed consent: {sel}", flush=True)
-                time.sleep(0.5)
+                time.sleep(0.4)
         except Exception:
             pass
 
+    # 2. Random popup modals ke close/cross buttons
     close_selectors = [
         "button[aria-label='Close']",
         "button[aria-label='close']",
@@ -60,9 +62,37 @@ def dismiss_popups(page):
                     if box and box["width"] <= 60 and box["height"] <= 60:
                         el.click(timeout=1000, force=True)
                         print(f"[{EMAIL}] Closed popup: {sel}", flush=True)
-                        time.sleep(0.4)
+                        time.sleep(0.3)
         except Exception:
             pass
+
+    # 3. Bottom-right floating promo card (jaise MAGI-2 wala popup) ko seedha DOM se hata do
+    try:
+        removed = page.evaluate("""() => {
+            let count = 0;
+            const els = document.querySelectorAll('div, aside, section');
+            for (const el of els) {
+                const style = window.getComputedStyle(el);
+                if (style.position === 'fixed' || style.position === 'sticky') {
+                    const rect = el.getBoundingClientRect();
+                    // Right side par chipka hua floating box (header/full-screen modal nahi)
+                    if (
+                        rect.width > 120 && rect.width < 520 &&
+                        rect.height > 120 && rect.height < 650 &&
+                        rect.right >= window.innerWidth - 120 &&
+                        rect.top > 60
+                    ) {
+                        el.remove();
+                        count++;
+                    }
+                }
+            }
+            return count;
+        }""")
+        if removed:
+            print(f"[{EMAIL}] Removed {removed} floating side promo/ad widget(s)", flush=True)
+    except Exception:
+        pass
 
     try:
         page.keyboard.press("Escape")
@@ -84,6 +114,36 @@ def click_first_visible(page, selectors, desc, timeout=8000):
                 pass
         time.sleep(0.5)
     raise RuntimeError(f"Could not find/click: {desc}")
+
+
+def click_watch_ad_go_now(page, ad_num):
+    """'Watch ad to earn credits' wali row ke andar ka orange 'Go Now' button click karta hai."""
+    dismiss_popups(page)
+
+    # Exact row dhoondho jisme 'Watch ad to earn credits' likha hai
+    row_xpaths = [
+        "xpath=//*[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'watch ad to earn credits')]/ancestor::*[.//button[contains(., 'Go Now')] or .//*[text()='Go Now']][1]",
+        "xpath=//*[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'watch ad')]/ancestor::*[.//button[contains(., 'Go Now')] or .//*[text()='Go Now']][1]",
+    ]
+
+    for row_xpath in row_xpaths:
+        try:
+            row = page.locator(row_xpath).first
+            if row.is_visible(timeout=4000):
+                # Row ko screen ke center me scroll karo
+                row.evaluate("el => el.scrollIntoView({block: 'center', inline: 'nearest'})")
+                time.sleep(0.8)
+                dismiss_popups(page)
+
+                go_btn = row.locator("button:has-text('Go Now'), a:has-text('Go Now'), div:text-is('Go Now'), span:text-is('Go Now')").first
+                if go_btn.is_visible(timeout=3000):
+                    go_btn.click(timeout=5000, force=True)
+                    print(f"[{EMAIL}] Ad {ad_num}: Clicked 'Go Now' inside Watch Ad row!", flush=True)
+                    return True
+        except Exception as e:
+            print(f"[{EMAIL}] Row attempt failed ({row_xpath}): {e}", flush=True)
+
+    raise RuntimeError(f"Ad {ad_num}: 'Watch ad to earn credits' wala 'Go Now' button nahi mila.")
 
 
 def run():
@@ -174,11 +234,10 @@ def run():
             pass_input.fill(PASSWORD)
             time.sleep(0.8)
 
-            # 1. Sabse pehle password box me Enter press karke submit try karo
+            # Enter press karke submit try karo
             pass_input.press("Enter")
             time.sleep(2)
 
-            # 2. Agar password box abhi bhi dikh raha hai, toh modal/form ke andar wala button click karo
             if pass_input.is_visible():
                 submit_selectors = [
                     "form button[type='submit']",
@@ -197,7 +256,6 @@ def run():
                 clicked = False
                 for sel in submit_selectors:
                     try:
-                        # .last use kar rahe hain taaki header wala nahi, modal wala button click ho
                         btn = page.locator(sel).last
                         if btn.is_visible(timeout=500):
                             btn.click(timeout=3000, force=True)
@@ -248,29 +306,7 @@ def run():
             # Step 6: 10 Ads dekhne ka loop
             for ad_num in range(1, MAX_ADS + 1):
                 print(f"[{EMAIL}] --- Starting Ad {ad_num}/{MAX_ADS} ---", flush=True)
-                dismiss_popups(page)
-
-                watch_ad_clicked = False
-                watch_ad_selectors = [
-                    "xpath=//*[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'watch ad')]/ancestor::*[.//button[contains(., 'Go Now')] or .//a[contains(., 'Go Now')]][1]//*[self::button or self::a][contains(., 'Go Now')]",
-                    "button:has-text('Go Now')",
-                    "a:has-text('Go Now')",
-                    "text=Go Now",
-                ]
-                for sel in watch_ad_selectors:
-                    try:
-                        btn = page.locator(sel).first
-                        if btn.is_visible(timeout=3000):
-                            btn.scroll_into_view_if_needed()
-                            btn.click(timeout=5000)
-                            watch_ad_clicked = True
-                            print(f"[{EMAIL}] Clicked Go Now ({sel})", flush=True)
-                            break
-                    except Exception:
-                        pass
-
-                if not watch_ad_clicked:
-                    raise RuntimeError(f"Ad {ad_num}: 'Go Now' button nahi mila (shayad limit puri ho gayi ya selector alag hai).")
+                click_watch_ad_go_now(page, ad_num)
 
                 # Ad 35-45 seconds tak chalega
                 print(f"[{EMAIL}] Watching ad for 46 seconds...", flush=True)
@@ -335,4 +371,4 @@ def run():
 
 if __name__ == "__main__":
     run()
-    
+            

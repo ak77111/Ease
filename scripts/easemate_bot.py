@@ -16,9 +16,50 @@ def safe_name(email: str) -> str:
     return re.sub(r"[^a-zA-Z0-9._-]", "_", email)
 
 
+def show_click_marker(page, x, y, label=""):
+    """Screen recording me dikhane ke liye exact click point par red circle banata hai."""
+    try:
+        page.evaluate(
+            """([x, y, label]) => {
+                const old = document.getElementById('bot-click-marker');
+                if (old) old.remove();
+                const el = document.createElement('div');
+                el.id = 'bot-click-marker';
+                el.style.position = 'fixed';
+                el.style.left = (x - 16) + 'px';
+                el.style.top = (y - 16) + 'px';
+                el.style.width = '32px';
+                el.style.height = '32px';
+                el.style.borderRadius = '50%';
+                el.style.border = '4px solid red';
+                el.style.backgroundColor = 'rgba(255, 0, 0, 0.35)';
+                el.style.zIndex = '2147483647';
+                el.style.pointerEvents = 'none';
+                document.body.appendChild(el);
+                setTimeout(() => el.remove(), 2000);
+            }""",
+            [x, y, label],
+        )
+    except Exception:
+        pass
+
+
+def visual_click(page, locator, desc=""):
+    """Element ke center par red dot dikha kar click karta hai."""
+    box = locator.bounding_box()
+    if box:
+        cx = box["x"] + box["width"] / 2
+        cy = box["y"] + box["height"] / 2
+        show_click_marker(page, cx, cy, desc)
+        page.mouse.move(cx, cy)
+        time.sleep(0.3)
+        page.mouse.click(cx, cy)
+    else:
+        locator.click(timeout=3000, force=True)
+
+
 def dismiss_popups(page):
     """Google consent, random popup ads, aur side wale floating promo cards hatata hai."""
-    # 1. Cookie / Google consent popups
     consent_selectors = [
         "button:has-text('Accept all')",
         "button:has-text('Accept All')",
@@ -32,13 +73,12 @@ def dismiss_popups(page):
         try:
             btn = page.locator(sel).first
             if btn.is_visible(timeout=400):
-                btn.click(timeout=1500)
+                visual_click(page, btn, "consent")
                 print(f"[{EMAIL}] Dismissed consent: {sel}", flush=True)
                 time.sleep(0.4)
         except Exception:
             pass
 
-    # 2. Random popup modals ke close/cross buttons
     close_selectors = [
         "button[aria-label='Close']",
         "button[aria-label='close']",
@@ -60,22 +100,23 @@ def dismiss_popups(page):
                 if el.is_visible(timeout=300):
                     box = el.bounding_box()
                     if box and box["width"] <= 60 and box["height"] <= 60:
-                        el.click(timeout=1000, force=True)
+                        visual_click(page, el, "close-popup")
                         print(f"[{EMAIL}] Closed popup: {sel}", flush=True)
                         time.sleep(0.3)
         except Exception:
             pass
 
-    # 3. Bottom-right floating promo card (jaise MAGI-2 wala popup) ko seedha DOM se hata do
+    # Bottom-right floating promo card (jaise MAGI-2 wala popup) ko seedha DOM se hata do
     try:
         removed = page.evaluate("""() => {
             let count = 0;
             const els = document.querySelectorAll('div, aside, section');
             for (const el of els) {
+                const txt = (el.innerText || '').toLowerCase();
+                if (txt.includes('watch ad to earn credits')) continue;
                 const style = window.getComputedStyle(el);
                 if (style.position === 'fixed' || style.position === 'sticky') {
                     const rect = el.getBoundingClientRect();
-                    // Right side par chipka hua floating box (header/full-screen modal nahi)
                     if (
                         rect.width > 120 && rect.width < 520 &&
                         rect.height > 120 && rect.height < 650 &&
@@ -94,11 +135,6 @@ def dismiss_popups(page):
     except Exception:
         pass
 
-    try:
-        page.keyboard.press("Escape")
-    except Exception:
-        pass
-
 
 def click_first_visible(page, selectors, desc, timeout=8000):
     end_time = time.time() + (timeout / 1000)
@@ -107,7 +143,7 @@ def click_first_visible(page, selectors, desc, timeout=8000):
             try:
                 loc = page.locator(sel).first
                 if loc.is_visible(timeout=400):
-                    loc.click(timeout=3000)
+                    visual_click(page, loc, desc)
                     print(f"[{EMAIL}] Clicked {desc} ({sel})", flush=True)
                     return True
             except Exception:
@@ -117,33 +153,54 @@ def click_first_visible(page, selectors, desc, timeout=8000):
 
 
 def click_watch_ad_go_now(page, ad_num):
-    """'Watch ad to earn credits' wali row ke andar ka orange 'Go Now' button click karta hai."""
+    """'Watch ad to earn credits' text ke bilkul saamne (same Y-line par) wala 'Go Now' button click karta hai."""
     dismiss_popups(page)
 
-    # Exact row dhoondho jisme 'Watch ad to earn credits' likha hai
-    row_xpaths = [
-        "xpath=//*[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'watch ad to earn credits')]/ancestor::*[.//button[contains(., 'Go Now')] or .//*[text()='Go Now']][1]",
-        "xpath=//*[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'watch ad')]/ancestor::*[.//button[contains(., 'Go Now')] or .//*[text()='Go Now']][1]",
-    ]
+    # 1. Exact 'Watch ad to earn credits' text dhoondh kar screen ke center me lao
+    watch_text = page.get_by_text("Watch ad to earn credits", exact=False).first
+    watch_text.wait_for(state="visible", timeout=15000)
+    watch_text.scroll_into_view_if_needed()
+    time.sleep(0.8)
+    dismiss_popups(page)
 
-    for row_xpath in row_xpaths:
+    text_box = watch_text.bounding_box()
+    if not text_box:
+        raise RuntimeError(f"Ad {ad_num}: 'Watch ad to earn credits' ka position nahi mila.")
+
+    target_y = text_box["y"] + text_box["height"] / 2
+    print(f"[{EMAIL}] 'Watch ad to earn credits' found at y={target_y:.1f}", flush=True)
+
+    # 2. Sabhi 'Go Now' buttons check karo aur jo same horizontal line (±70px) par ho, use click karo
+    go_now_loc = page.get_by_text("Go Now", exact=False)
+    count = go_now_loc.count()
+    best_btn = None
+    best_diff = 9999
+
+    for i in range(count):
+        el = go_now_loc.nth(i)
         try:
-            row = page.locator(row_xpath).first
-            if row.is_visible(timeout=4000):
-                # Row ko screen ke center me scroll karo
-                row.evaluate("el => el.scrollIntoView({block: 'center', inline: 'nearest'})")
-                time.sleep(0.8)
-                dismiss_popups(page)
+            if not el.is_visible(timeout=300):
+                continue
+            box = el.bounding_box()
+            if not box:
+                continue
+            btn_y = box["y"] + box["height"] / 2
+            diff = abs(btn_y - target_y)
+            print(f"[{EMAIL}] Candidate 'Go Now' #{i} at y={btn_y:.1f} (diff={diff:.1f})", flush=True)
+            if diff < best_diff:
+                best_diff = diff
+                best_btn = el
+        except Exception:
+            pass
 
-                go_btn = row.locator("button:has-text('Go Now'), a:has-text('Go Now'), div:text-is('Go Now'), span:text-is('Go Now')").first
-                if go_btn.is_visible(timeout=3000):
-                    go_btn.click(timeout=5000, force=True)
-                    print(f"[{EMAIL}] Ad {ad_num}: Clicked 'Go Now' inside Watch Ad row!", flush=True)
-                    return True
-        except Exception as e:
-            print(f"[{EMAIL}] Row attempt failed ({row_xpath}): {e}", flush=True)
+    if best_btn and best_diff <= 75:
+        visual_click(page, best_btn, f"Watch Ad Go Now #{ad_num}")
+        print(f"[{EMAIL}] Ad {ad_num}: Clicked exact 'Watch ad' Go Now button (diff={best_diff:.1f}px)!", flush=True)
+        return True
 
-    raise RuntimeError(f"Ad {ad_num}: 'Watch ad to earn credits' wala 'Go Now' button nahi mila.")
+    raise RuntimeError(
+        f"Ad {ad_num}: 'Watch ad to earn credits' ke saamne wala 'Go Now' button nahi mila (min diff={best_diff:.1f}px)."
+    )
 
 
 def run():
@@ -234,7 +291,6 @@ def run():
             pass_input.fill(PASSWORD)
             time.sleep(0.8)
 
-            # Enter press karke submit try karo
             pass_input.press("Enter")
             time.sleep(2)
 
@@ -258,7 +314,7 @@ def run():
                     try:
                         btn = page.locator(sel).last
                         if btn.is_visible(timeout=500):
-                            btn.click(timeout=3000, force=True)
+                            visual_click(page, btn, "Submit Login")
                             print(f"[{EMAIL}] Clicked Submit Login ({sel})", flush=True)
                             clicked = True
                             break

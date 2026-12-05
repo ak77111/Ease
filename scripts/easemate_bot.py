@@ -18,7 +18,6 @@ def safe_name(email: str) -> str:
 
 def dismiss_popups(page):
     """Google cookie consent aur random popup ads ke close/cross buttons hatata hai."""
-    # 1. Cookie / Google consent popups
     consent_selectors = [
         "button:has-text('Accept all')",
         "button:has-text('Accept All')",
@@ -38,7 +37,6 @@ def dismiss_popups(page):
         except Exception:
             pass
 
-    # 2. Random popup ads ke cross (X) buttons
     close_selectors = [
         "button[aria-label='Close']",
         "button[aria-label='close']",
@@ -58,7 +56,6 @@ def dismiss_popups(page):
             for i in range(min(count, 3)):
                 el = loc.nth(i)
                 if el.is_visible(timeout=300):
-                    # Sirf chhote close icons par click karo taaki main UI buttons na dabein
                     box = el.bounding_box()
                     if box and box["width"] <= 60 and box["height"] <= 60:
                         el.click(timeout=1000, force=True)
@@ -67,7 +64,6 @@ def dismiss_popups(page):
         except Exception:
             pass
 
-    # 3. ESC key fallback
     try:
         page.keyboard.press("Escape")
     except Exception:
@@ -162,7 +158,6 @@ def run():
             email_input.wait_for(state="visible", timeout=15000)
             email_input.fill(EMAIL)
 
-            # Kuch sites par pehle Continue dabana padta hai password field aane se pehle
             pass_input = page.locator("input[type='password']").first
             if not pass_input.is_visible(timeout=2000):
                 click_first_visible(
@@ -177,19 +172,44 @@ def run():
             pass_input = page.locator("input[type='password']").first
             pass_input.wait_for(state="visible", timeout=15000)
             pass_input.fill(PASSWORD)
+            time.sleep(0.8)
 
-            click_first_visible(
-                page,
-                [
-                    "button[type='submit']",
-                    "button:has-text('Sign in')",
+            # 1. Sabse pehle password box me Enter press karke submit try karo
+            pass_input.press("Enter")
+            time.sleep(2)
+
+            # 2. Agar password box abhi bhi dikh raha hai, toh modal/form ke andar wala button click karo
+            if pass_input.is_visible():
+                submit_selectors = [
+                    "form button[type='submit']",
+                    "div[role='dialog'] button[type='submit']",
+                    "div[role='dialog'] button:has-text('Log in')",
+                    "div[role='dialog'] button:has-text('Sign in')",
+                    "div[role='dialog'] button:has-text('Login')",
+                    "div[role='dialog'] button:has-text('Continue')",
                     "button:has-text('Log in')",
+                    "button:has-text('Sign in')",
                     "button:has-text('Login')",
-                    "button:has-text('Continue')",
-                ],
-                "Submit Login",
-                timeout=10000,
-            )
+                    "div:text-is('Log in')",
+                    "div:text-is('Sign in')",
+                    "div:text-is('Login')",
+                ]
+                clicked = False
+                for sel in submit_selectors:
+                    try:
+                        # .last use kar rahe hain taaki header wala nahi, modal wala button click ho
+                        btn = page.locator(sel).last
+                        if btn.is_visible(timeout=500):
+                            btn.click(timeout=3000, force=True)
+                            print(f"[{EMAIL}] Clicked Submit Login ({sel})", flush=True)
+                            clicked = True
+                            break
+                    except Exception:
+                        pass
+
+                if not clicked:
+                    raise RuntimeError("Login submit button click nahi ho paya.")
+
             print(f"[{EMAIL}] Login submitted, waiting for dashboard...", flush=True)
             time.sleep(6)
             dismiss_popups(page)
@@ -230,7 +250,6 @@ def run():
                 print(f"[{EMAIL}] --- Starting Ad {ad_num}/{MAX_ADS} ---", flush=True)
                 dismiss_popups(page)
 
-                # Watch Ad section ke andar orange 'Go Now' button dhoondhna
                 watch_ad_clicked = False
                 watch_ad_selectors = [
                     "xpath=//*[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'abcdefghijklmnopqrstuvwxyz'), 'watch ad')]/ancestor::*[.//button[contains(., 'Go Now')] or .//a[contains(., 'Go Now')]][1]//*[self::button or self::a][contains(., 'Go Now')]",
@@ -286,7 +305,7 @@ def run():
                 )
                 print(f"[{EMAIL}] Ad {ad_num} reward collected (+2 credits)!", flush=True)
 
-                # 3 minute (180s) ka cooldown timer wait karo (last ad ke baad zaroorat nahi)
+                # 3 minute (180s) ka cooldown timer wait karo
                 if ad_num < MAX_ADS:
                     print(f"[{EMAIL}] Waiting 3 minutes 5 seconds for cooldown timer...", flush=True)
                     for sec in range(0, 185, 30):
@@ -297,7 +316,6 @@ def run():
 
         except Exception as e:
             print(f"[{EMAIL}] ERROR: {e}", flush=True)
-            # Error ke time screenshot bhi le lo aur 3 sec ruko taaki video me clear dikhe
             try:
                 page.screenshot(path=os.path.join(VIDEO_DIR, f"{safe_name(EMAIL)}_error.png"))
             except Exception:
@@ -305,7 +323,6 @@ def run():
             time.sleep(3)
             raise
         finally:
-            # Video flush hone ke liye context.close() zaroori hai
             context.close()
             browser.close()
 
@@ -318,4 +335,4 @@ def run():
 
 if __name__ == "__main__":
     run()
-                          
+    
